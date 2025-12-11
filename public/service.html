@@ -1,0 +1,318 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>MyID+ — Service Verify (Demo)</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta http-equiv="Cache-Control" content="no-store" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+
+  <style>
+    :root{
+      --bg: #071025;
+      --card: #081523;
+      --accent: #06b6d4;
+      --btn-text: #022;
+    }
+    body{
+      margin:0;
+      font-family: Inter, Arial, sans-serif;
+      background: var(--bg);
+      color: #eaf6fb;
+      min-height:100vh;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+    }
+    .app{
+      width:380px;
+      max-width:96%;
+      background:var(--card);
+      padding:18px;
+      border-radius:12px;
+      box-shadow:0 10px 30px rgba(0,0,0,.5);
+    }
+    h2{ margin:6px 0 8px; text-align:center; font-size:20px; }
+    .small{ font-size:13px; color:#bcd; text-align:center; margin-bottom:8px; }
+
+    button.btn{
+      display:block;
+      width:100%;
+      padding:12px;
+      margin:10px 0;
+      border-radius:10px;
+      border:0;
+      background:linear-gradient(90deg,var(--accent),#3bd1ff);
+      color:var(--btn-text);
+      font-weight:700;
+      font-size:16px;
+      cursor:pointer;
+    }
+    button.ghost{
+      background:transparent;
+      border:1px solid rgba(255,255,255,.06);
+      color:#dff;
+      padding:10px;
+    }
+
+    .screen{ display:none; }
+    .screen.active{ display:block; }
+
+    /* Camera box */
+    #videoWrap{
+      width:100%;
+      height:260px;
+      background:#000;
+      border-radius:10px;
+      overflow:hidden;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      position:relative;
+    }
+    video#preview{
+      width:100%;
+      height:100%;
+      object-fit:cover;
+      background:#000;
+    }
+
+    .status{
+      margin-top:10px;
+      text-align:center;
+      font-weight:600;
+      color:#ffd;
+      min-height:20px;
+    }
+    .result{
+      margin-top:12px;
+    }
+    pre{
+      background:#001;
+      padding:10px;
+      border-radius:8px;
+      color:#cfe;
+      white-space:pre-wrap;
+      word-break:break-word;
+    }
+
+    .fail{ color:#ff8080; font-weight:700; }
+    .ok{ color:#8fffb0; font-weight:700; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <h2>MyID+ Verify (Demo)</h2>
+
+    <!-- HOME -->
+    <div id="home" class="screen active">
+      <div class="small">Choose a service then scan the token QR</div>
+      <button class="btn" onclick="begin('AGE_RESTRICTED')">Age-Restricted Service</button>
+      <button class="btn" onclick="begin('BUDI95')">BUDI95</button>
+      <button class="btn" onclick="begin('MYKASIH')">MyKasih</button>
+      <button class="btn" onclick="begin('STUDENT')">Student Verification</button>
+      <button class="btn" onclick="begin('VOTING')">Voting</button>
+      <button class="btn" onclick="begin('MYJPJ')">MyJPJ</button>
+      <button class="btn" onclick="begin('MEDICAL')">Medical Info</button>
+    </div>
+
+    <!-- SCANNER -->
+    <div id="scanner" class="screen">
+      <h3 id="svcTitle" style="text-align:center; margin-bottom:8px">Scanner</h3>
+
+      <div id="videoWrap">
+        <video id="preview" autoplay muted playsinline></video>
+      </div>
+
+      <div class="status" id="scanStatus"></div>
+
+      <div style="margin-top:10px;">
+        <button class="btn" id="scanBtn" onclick="simulateScan()">Tap to Scan</button>
+        <button class="ghost" onclick="backHome()">Back</button>
+      </div>
+
+      <div class="result" id="resultBox"></div>
+    </div>
+  </div>
+
+<script>
+/*
+  Option C (real camera preview + fake validation flow)
+  - When user opens a service: camera preview starts (back camera preferred)
+  - When user taps Scan: run 4s "scan" timer while preview is shown
+  - First attempt (allowSuccess === false) => show FAIL
+  - Back => flip allowSuccess => next attempt will PASS
+  - Back also stops camera stream
+  - Repeat indefinitely (refresh resets everything)
+*/
+
+// DOM helpers
+const $ = id => document.getElementById(id);
+
+// state
+let currentService = null;
+let previewStream = null;
+let scanTimer = null;
+
+// global toggle that flips on each Back() call, controlling fail/success loop
+// initial value: false -> first scan fails
+let allowSuccess = false;
+
+// show/hide screen
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  $(id).classList.add('active');
+}
+
+// called when clicking a service
+function begin(svc) {
+  currentService = svc;
+  $('svcTitle').innerText = svc.replace(/_/g,' ');
+  $('scanStatus').innerText = '';
+  $('resultBox').innerHTML = '';
+  showScreen('scanner');
+
+  // start camera preview immediately
+  startCameraPreview();
+}
+
+// attempt to start real camera preview (prefer back)
+async function startCameraPreview(){
+  // ensure previous stream stopped
+  stopCameraPreview();
+
+  $('scanStatus').innerText = 'Starting camera...';
+
+  // First try using facingMode: environment (best effort)
+  const constraintsTry = { video: { facingMode: { ideal: "environment" } }, audio: false };
+
+  try {
+    previewStream = await navigator.mediaDevices.getUserMedia(constraintsTry);
+    // if success, attach to video
+    attachStreamToVideo(previewStream);
+    $('scanStatus').innerText = '';
+    return;
+  } catch(e) {
+    // fallback: enumerate devices and pick back camera manually
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const cams = devices.filter(d => d.kind === 'videoinput');
+      if (cams.length === 0) {
+        $('scanStatus').innerText = 'No camera found';
+        return;
+      }
+      // Prefer device whose label suggests back or environment (if labels available)
+      let chosen = cams[0].deviceId;
+      for (const c of cams){
+        if (c.label && /back|rear|environment/i.test(c.label)){
+          chosen = c.deviceId;
+          break;
+        }
+      }
+      // If not label inferred and multiple cams, choose the LAST device (often back camera)
+      if (cams.length > 1) chosen = cams[cams.length - 1].deviceId;
+
+      previewStream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: chosen } }, audio: false });
+      attachStreamToVideo(previewStream);
+      $('scanStatus').innerText = '';
+      return;
+    } catch(err2){
+      // give up
+      console.warn('Camera start error:', err2);
+      $('scanStatus').innerText = 'Camera start failed. Check permissions.';
+      previewStream = null;
+      return;
+    }
+  }
+}
+
+function attachStreamToVideo(stream){
+  const v = $('preview');
+  try {
+    v.srcObject = stream;
+    v.play().catch(()=>{});
+  } catch(err) {
+    console.warn('attach stream error', err);
+  }
+}
+
+async function stopCameraPreview(){
+  if (scanTimer) { clearTimeout(scanTimer); scanTimer = null; }
+  const v = $('preview');
+  try { v.pause(); } catch(e){}
+  if (previewStream) {
+    try {
+      previewStream.getTracks().forEach(t => t.stop());
+    } catch(e){}
+    previewStream = null;
+  }
+  // remove any srcObject
+  try { v.srcObject = null; } catch(e){}
+}
+
+// Called when user taps Scan
+function simulateScan(){
+  // small guard
+  if (!currentService) return;
+
+  $('scanStatus').innerText = 'Scanning...';
+  $('resultBox').innerHTML = '';
+  $('scanBtn').disabled = true;
+
+  // We keep the preview running while "scanning", then stop preview after timer
+  scanTimer = setTimeout(() => {
+    // stop the camera preview after the simulated scan
+    stopCameraPreview();
+
+    if (!allowSuccess) {
+      // intentionally fail (first attempt)
+      $('scanStatus').innerHTML = '<span class="fail">❌ Scan failed</span>';
+      $('resultBox').innerHTML = `<pre>Please try again</pre>`;
+    } else {
+      // success path
+      $('scanStatus').innerHTML = '<span class="ok">✅ Token valid — showing info</span>';
+      const data = fakeData(currentService);
+      let html = '<pre>';
+      for (const k in data) html += `${k}: ${data[k]}\n`;
+      html += '</pre>';
+      $('resultBox').innerHTML = html;
+    }
+
+    $('scanBtn').disabled = false;
+  }, 4000); // 4 seconds
+}
+
+// Real data shown on success (fake values)
+function fakeData(svc){
+  switch(svc){
+    case 'AGE_RESTRICTED': return { Verified:'Yes', Age:'24', Notes:'Allowed' };
+    case 'BUDI95': return { Eligible:'Yes', Quota:'RM50' };
+    case 'MYKASIH': return { Card:'Active', Balance:'RM120' };
+    case 'STUDENT': return { Univ:'UiTM', Status:'Active', Course:'CS' };
+    case 'VOTING': return { Eligible:'Yes', District:'Sungai Buloh' };
+    case 'MYJPJ': return { License:'Valid', Class:'B2', Expiry:'2027-12-12' };
+    case 'MEDICAL': return { Name:'Ahmad Hakim', Age:'24', Blood:'O+', Allergy:'Penicillin' };
+    default: return { Info:'No data' };
+  }
+}
+
+// Back button: stop preview, flip toggle, return to home
+function backHome(){
+  stopCameraPreview();
+  // flip success mode (so next open => success)
+  allowSuccess = !allowSuccess;
+
+  currentService = null;
+  $('scanStatus').innerText = '';
+  $('resultBox').innerHTML = '';
+  showScreen('home');
+}
+
+// ensure camera stops if user leaves page
+window.addEventListener('pagehide', () => stopCameraPreview());
+window.addEventListener('beforeunload', () => stopCameraPreview());
+
+</script>
+</body>
+</html>

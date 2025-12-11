@@ -1,0 +1,258 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>MyID+ — User (Demo)</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs/qrcode.min.js"></script>
+
+  <style>
+    :root{--bg:#0f1720;--card:#0b1220;--accent:#06b6d4}
+    body{font-family:Inter,system-ui,Arial;margin:0;background:var(--bg);color:#e6eef6;min-height:100vh;display:flex;align-items:center;justify-content:center}
+    .app{width:380px;max-width:96%;background:var(--card);padding:18px;border-radius:12px;box-shadow:0 10px 20px rgba(0,0,0,.6)}
+    h2{margin:6px 0 10px;font-size:18px;text-align:center}
+    .btn{display:block;width:100%;padding:12px;margin:10px 0;background:linear-gradient(90deg,var(--accent),#3bd1ff);color:#022;border:0;border-radius:10px;font-weight:700;cursor:pointer;font-size:16px}
+    .btn-ghost{background:transparent;border:1px solid rgba(255,255,255,.06);color:#dff}
+    .screen{display:none}
+    .screen.active{display:block}
+    video{width:100%;height:220px;border-radius:8px;background:#000;object-fit:cover}
+    #qrcode{display:flex;align-items:center;justify-content:center;padding:12px}
+    .small{font-size:13px;color:#bcd}
+    .status{margin-top:8px;color:#ffd}
+    img.captured{width:100%;border-radius:8px}
+    .row{display:flex;gap:8px}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <h2>MyID+ — User (Demo)</h2>
+
+    <!-- HOME -->
+    <div id="home" class="screen active">
+      <button class="btn" id="btnFace">Scan Face</button>
+      <button class="btn btn-ghost" id="btnIC">Scan IC (Emergency)</button>
+      <p class="small" style="text-align:center;margin-top:6px">For demo: face verifies user for services. IC scan shows emergency info.</p>
+    </div>
+
+    <!-- FACE -->
+    <div id="faceScreen" class="screen">
+      <div style="font-weight:700;margin-bottom:8px">Face Scan</div>
+      <video id="faceVideo" autoplay muted playsinline></video>
+      <p id="faceHint" class="small">Camera warming up...</p>
+      <p id="faceStatus" class="status"></p>
+      <div class="row" style="margin-top:10px">
+        <button class="btn btn-ghost" id="faceCancel">Cancel</button>
+        <button class="btn btn-ghost" id="faceRetry" style="display:none">Retry</button>
+      </div>
+    </div>
+
+    <!-- SERVICES -->
+    <div id="servicesScreen" class="screen">
+      <div style="font-weight:700;margin-bottom:8px">Available Services</div>
+      <button class="btn svc" data-svc="AGE_RESTRICTED">Age-Restricted Service</button>
+      <button class="btn svc" data-svc="BUDI95">BUDI95</button>
+      <button class="btn svc" data-svc="MYKASIH">MyKasih</button>
+      <button class="btn svc" data-svc="STUDENT">Student Verification</button>
+      <button class="btn svc" data-svc="VOTING">Voting</button>
+      <button class="btn svc" data-svc="MYJPJ">MyJPJ</button>
+      <button class="btn svc" data-svc="MEDICAL">Medical Info</button>
+      <button class="btn btn-ghost" id="svcBack">Back</button>
+    </div>
+
+    <!-- QR -->
+    <div id="qrScreen" class="screen">
+      <div id="qrTitle" style="font-weight:700;margin-bottom:8px">QR Token</div>
+      <div id="qrcode"></div>
+      <div id="qrTimer" class="small" style="margin-top:8px"></div>
+      <div style="margin-top:10px"><button class="btn btn-ghost" id="qrDone">Done</button></div>
+    </div>
+
+    <!-- IC SCAN -->
+    <div id="icScreen" class="screen">
+      <div style="font-weight:700;margin-bottom:8px">IC Scan (Emergency)</div>
+      <video id="icVideo" autoplay muted playsinline></video>
+      <p id="icStatus" class="status"></p>
+      <div style="margin-top:10px" class="row">
+        <button class="btn btn-ghost" id="icCancel">Cancel</button>
+        <button class="btn btn-ghost" id="icRetry" style="display:none">Retry</button>
+      </div>
+    </div>
+
+    <!-- IC RESULT -->
+    <div id="icResult" class="screen">
+      <div style="font-weight:700;margin-bottom:8px">Emergency Info</div>
+      <img id="icSnapshot" class="captured" alt="captured" />
+      <div style="text-align:left;margin-top:10px">
+        <p><strong>Name:</strong> HAVINASSHWAR A/L KANESAN</p>
+        <p><strong>Age:</strong> 21</p>
+        <p><strong>Blood Group:</strong> B+</p>
+        <p><strong>Allergies:</strong> Penicillin</p>
+        <p><strong>Contact:</strong> +6012-345678</p>
+      </div>
+      <div style="margin-top:10px"><button class="btn btn-ghost" id="icDone">Done</button></div>
+    </div>
+
+  </div>
+
+<script>
+/* -------------------------
+   Predictable demo logic
+   - face: warm 4s, first attempt fail, retry passes
+   - ic: warm 4s, capture frame and show emergency
+-------------------------*/
+
+const $ = id => document.getElementById(id);
+function show(el){ document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active')); el.classList.add('active'); }
+
+/* UI wiring */
+const btnFace = $('btnFace');
+const btnIC = $('btnIC');
+btnFace.addEventListener('click', ()=> startFaceFlow());
+btnIC.addEventListener('click', ()=> startICFlow());
+$('svcBack').addEventListener('click', ()=> show($('home')));
+$('qrDone').addEventListener('click', ()=> show($('home')));
+$('icCancel').addEventListener('click', ()=> { stopIC(); show($('home')); });
+$('icDone').addEventListener('click', ()=> { show($('home')); });
+
+/* FACE FLOW */
+let faceStream = null;
+let faceTimer = null;
+let faceAttempt = 0; // 0 = first try (fail), 1 = retry (pass)
+
+async function startFaceFlow(){
+  // each time user clicks Scan Face we reset first-try behavior:
+  faceAttempt = (faceAttempt === 1) ? 1 : 0; // keep 1 if already set by retry; otherwise 0
+  $('faceStatus').innerText = '';
+  $('faceRetry').style.display = 'none';
+  $('faceHint').innerText = 'Warming camera...';
+  show($('faceScreen'));
+
+  try {
+    faceStream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'user' }});
+    $('faceVideo').srcObject = faceStream;
+    await $('faceVideo').play();
+  } catch(e){
+    $('faceStatus').innerText = 'Camera blocked or unavailable';
+    return;
+  }
+
+  // warmup 4 seconds
+  faceTimer = setTimeout(()=> {
+    // Decide result by faceAttempt
+    if (faceAttempt === 0) {
+      // first attempt -> fail
+      $('faceStatus').innerText = '❌ Face not verified';
+      $('faceRetry').style.display = 'inline-block';
+      stopFaceStream();
+    } else {
+      // retry -> pass
+      $('faceStatus').innerText = '✅ Face verified';
+      stopFaceStream();
+      setTimeout(()=> show($('servicesScreen')), 600);
+    }
+  }, 4000);
+}
+
+// When user hits the big "Scan Face" button we want first try to fail:
+$('btnFace').onclick = () => {
+  faceAttempt = 0; // make sure first run fails
+  startFaceFlow();
+};
+
+// Retry button: set attempt to 1 then run again
+$('faceRetry').onclick = () => {
+  faceAttempt = 1;
+  $('faceStatus').innerText = '';
+  $('faceRetry').style.display = 'none';
+  startFaceFlow();
+};
+
+$('faceCancel').onclick = () => {
+  stopFaceStream();
+  show($('home'));
+};
+
+function stopFaceStream(){
+  clearTimeout(faceTimer);
+  if(faceStream){
+    faceStream.getTracks().forEach(t=>t.stop());
+    faceStream = null;
+  }
+}
+
+/* IC FLOW (4s warmup then capture) */
+let icStream=null, icTimer=null;
+async function startICFlow(){
+  $('icStatus').innerText = '';
+  show($('icScreen'));
+  try {
+    icStream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:'environment' }});
+    $('icVideo').srcObject = icStream;
+    await $('icVideo').play();
+  } catch(e){
+    $('icStatus').innerText = 'Camera blocked or unavailable';
+    return;
+  }
+
+  $('icStatus').innerText = 'Warming camera...';
+  // warmup 4s then capture snapshot and show emergency
+  icTimer = setTimeout(()=> {
+    try {
+      const v = $('icVideo');
+      const canvas = document.createElement('canvas');
+      canvas.width = v.videoWidth || 640;
+      canvas.height = v.videoHeight || 480;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(v,0,0,canvas.width,canvas.height);
+      $('icSnapshot').src = canvas.toDataURL('image/jpeg',0.9);
+      stopIC();
+      show($('icResult'));
+    } catch(err){
+      $('icStatus').innerText = 'Scan failed';
+    }
+  }, 4000);
+}
+
+function stopIC(){
+  clearTimeout(icTimer);
+  if(icStream){
+    icStream.getTracks().forEach(t=>t.stop());
+    icStream = null;
+  }
+}
+
+/* QR generation (user app) */
+document.querySelectorAll('.svc').forEach(b=>{
+  b.addEventListener('click', ()=> {
+    const svc = b.getAttribute('data-svc');
+    generateQR(svc);
+  });
+});
+
+function generateQR(service){
+  // token = SERVICE|timestamp|nonce
+  const token = service + '|' + Date.now() + '|' + Math.random().toString(36).slice(2,8);
+  $('qrcode').innerHTML = '';
+  new QRCode($('qrcode'), { text: token, width:200, height:200 });
+  $('qrTitle').innerText = service.replace('_',' ') + ' — QR Token';
+  show($('qrScreen'));
+
+  // countdown 60s
+  let left = 60;
+  $('qrTimer').innerText = `Expires in ${left}s`;
+  const t = setInterval(()=>{
+    left--;
+    $('qrTimer').innerText = left>0 ? `Expires in ${left}s` : 'Expired';
+    if(left<=0) clearInterval(t);
+  },1000);
+}
+
+/* initial */
+show($('home'));
+</script>
+</body>
+</html>
